@@ -20,6 +20,6 @@
   "dependencies": {
     "drizzle-orm": "^0.45.4",
     "itty-router": "^5.0.24",
-    "webutils": "file:../webutils/webutils-1.0.2.tgz"
+    "webutils": "git+https://github.com/Viserest/webutils"
   }
 }

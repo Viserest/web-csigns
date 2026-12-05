@@ -1,6 +1,7 @@
 
 import { sql } from "drizzle-orm";
 import * as s from "drizzle-orm/sqlite-core";
+import { createFileTable, timestamps } from "webutils/handler";
 
 /*
  * Only add values to an enum. Never remove
@@ -14,43 +15,58 @@ import * as s from "drizzle-orm/sqlite-core";
  * File system. Quick query instead of directly to s3 bucket
  */
 
-export const files = s.sqliteTable(
-	"files",
-	{
-		// ids
-		id: s.blob("id", { mode: "buffer" })
-			.primaryKey()
-			.notNull(),
-		userId: s.blob("user_id", { mode: "buffer" })
-			.notNull()
-			.references(() => users.id, { onDelete: "restrict" }),
-
-		// details
-		size: s.int("size").notNull(),
-		hash: s.text("hash").notNull(),
-		scope: s.text("scope"),
-
-		// timestamps
-		createdAt: s.int("created_at", { mode: "timestamp" })
-			.notNull()
-			.default(sql`(unixepoch())`),
-		accessedAt: s.int("accessed_at", { mode: "timestamp" }),
-		updatedAt: s.int("updated_at", { mode: "timestamp" }),
-		deletedAt: s.int("deleted_at", { mode: "timestamp" }),
+export const files = createFileTable({
+	file_table: {
+		name: "files",
+		extra_fields: {
+			userId: s.blob("user_id", { mode: "buffer" })
+				.notNull()
+				.references(() => users.id, { onDelete: "restrict" }),
+			scope: s.text("scope"),
+		},
+		extra_checks: (t) => [
+			s.index("files_user_id_idx").on(t.userId),
+			s.check("files_user_id_length", sql`length(${t.userId}) = 16`),
+		],
 	},
-	(t) => [
-		// indexes
-		s.index("files_user_id_idx").on(t.userId),
-		s.unique("files_hash_idx").on(t.hash),
-		// length check
-		s.check("files_id_length", sql`length(${t.id}) = 16`),
-		s.check("files_user_id_length", sql`length(${t.userId}) = 16`),
-		// insert check
-		s.check("files_size_check", sql`${t.size} >= 0`),
-		// TODO: validate hash length
-	],
-);
+});
 export type File = typeof files.$inferSelect;
+
+//export const files = s.sqliteTable(
+//	"files",
+//	{
+//		// ids
+//		id: s.blob("id", { mode: "buffer" })
+//			.primaryKey(),
+//		userId: s.blob("user_id", { mode: "buffer" })
+//			.notNull()
+//			.references(() => users.id, { onDelete: "restrict" }),
+//
+//		// details
+//		size: s.int("size").notNull(),
+//		hash: s.text("hash").notNull(),
+//		scope: s.text("scope"),
+//
+//		// timestamps
+//		createdAt: s.int("created_at", { mode: "timestamp" })
+//			.notNull()
+//			.default(sql`(unixepoch())`),
+//		accessedAt: s.int("accessed_at", { mode: "timestamp" }),
+//		updatedAt: s.int("updated_at", { mode: "timestamp" }),
+//		deletedAt: s.int("deleted_at", { mode: "timestamp" }),
+//	},
+//	(t) => [
+//		// indexes
+//		s.index("files_user_id_idx").on(t.userId),
+//		s.unique("files_hash_idx").on(t.hash),
+//		// length check
+//		s.check("files_id_length", sql`length(${t.id}) = 16`),
+//		s.check("files_user_id_length", sql`length(${t.userId}) = 16`),
+//		// insert check
+//		s.check("files_size_check", sql`${t.size} >= 0`),
+//		// TODO: validate hash length
+//	],
+//);
 
 /*
  * User system
@@ -59,82 +75,99 @@ export type File = typeof files.$inferSelect;
 export enum Role {
 	Guest = 0,
 	User = 1,
+	Bracket = 2,
 	Admin = 6340,
 }
-const roleIds = Object.values(Role).filter(
-  (value): value is number => typeof value === "number",
-);
 
-export const users = s.sqliteTable(
-	"users",
-	{
-		// ids
-		id: s.blob("id", { mode: "buffer" })
-			.primaryKey()
-			.notNull(),
-
-		// details
-		name: s.text("name")
-			.notNull(),
-		phone: s.text("phone")
-			.notNull(),
-		email: s.text("email")
-			.notNull(),
-		password: s.text("password"),
-		role: s.int("role").$type<Role>().notNull(),
-
-		// timestamps
-		createdAt: s.int("created_at", { mode: "timestamp" })
-			.notNull()
-			.default(sql`(unixepoch())`),
-		accessedAt: s.int("accessed_at", { mode: "timestamp" }),
-		updatedAt: s.int("updated_at", { mode: "timestamp" }),
-		deletedAt: s.int("deleted_at", { mode: "timestamp" }),
+export const [users, sessions] = createUserTables<Role>({
+	user_table: {
+		name: "users",
+		extra_fields: {
+			name: s.text("name").notNull(),
+			phone: s.text("phone").notNull(),
+		},
+		extra_checks: (t) => [
+			s.uniqueIndex("users_email_unique")
+				.on(t.email)
+				.where(sql`${t.deletedAt} IS NULL`),
+			s.check("users_email_lowercase", sql`${t.email} = lower(${t.email})`),
+		],
 	},
-	(t) => [
-		// indexes
-		s.uniqueIndex("users_email_unique")
-			.on(t.email)
-			.where(sql`${t.deletedAt} IS NULL`),
-		// length check
-		s.check("users_id_length", sql`length(${t.id}) = 16`),
-		// insert check
-		s.check("users_role_check",
-			sql`${t.role} IN (${sql.raw(roleIds.join(", "))})`),
-		s.check("users_email_lowercase", sql`${t.email} = lower(${t.email})`),
-	]
-);
+	session_table: {
+		name: "sessions",
+	},
+	role: Role,
+});
 export type User = typeof users.$inferSelect;
-
-export const sessions = s.sqliteTable(
-	"sessions",
-	{
-		// ids
-		id: s.blob("id", { mode: "buffer" })
-			.primaryKey()
-			.notNull(),
-		userId: s.blob("user_id", { mode: "buffer" })
-			.notNull()
-			.references(() => users.id, { onDelete: "cascade" }),
-		ipAddress: s.text("ip_addr"),
-
-		// timestamps
-		createdAt: s.int("created_at", { mode: "timestamp" })
-			.notNull()
-			.default(sql`(unixepoch())`),
-		expiresAt: s.int("expires_at", { mode: "timestamp" })
-			.notNull(),
-	},
-	(t) => [
-		// indexes
-		s.index("sessions_user_id_idx").on(t.userId),
-		s.index("sessions_expires_at_idx").on(t.expiresAt),
-		// length check
-		s.check("sessions_id_length", sql`length(${t.id}) = 16`),
-		s.check("sessions_user_id_length", sql`length(${t.userId}) = 16`),
-	],
-);
 export type Session = typeof sessions.$inferSelect;
+
+//const roleIds = Object.values(Role).filter(
+//  (value): value is number => typeof value === "number",
+//);
+//
+//export const users = s.sqliteTable(
+//	"users",
+//	{
+//		// ids
+//		id: s.blob("id", { mode: "buffer" })
+//			.primaryKey(),
+//
+//		// details
+//		name: s.text("name").notNull(),
+//		phone: s.text("phone").notNull(),
+//		email: s.text("email").notNull(),
+//		password: s.text("password"),
+//		role: s.int("role").$type<Role>().notNull(),
+//
+//		// timestamps
+//		createdAt: s.int("created_at", { mode: "timestamp" })
+//			.notNull()
+//			.default(sql`(unixepoch())`),
+//		accessedAt: s.int("accessed_at", { mode: "timestamp" }),
+//		updatedAt: s.int("updated_at", { mode: "timestamp" }),
+//		deletedAt: s.int("deleted_at", { mode: "timestamp" }),
+//	},
+//	(t) => [
+//		// indexes
+//		s.uniqueIndex("users_email_unique")
+//			.on(t.email)
+//			.where(sql`${t.deletedAt} IS NULL`),
+//		// length check
+//		s.check("users_id_length", sql`length(${t.id}) = 16`),
+//		// insert check
+//		s.check("users_role_check",
+//			sql`${t.role} IN (${sql.raw(roleIds.join(", "))})`),
+//		s.check("users_email_lowercase", sql`${t.email} = lower(${t.email})`),
+//	]
+//);
+//export const sessions = s.sqliteTable(
+//	"sessions",
+//	{
+//		// ids
+//		id: s.blob("id", { mode: "buffer" })
+//			.primaryKey()
+//			.notNull(),
+//		userId: s.blob("user_id", { mode: "buffer" })
+//			.notNull()
+//			.references(() => users.id, { onDelete: "cascade" }),
+//		ipAddress: s.text("ip_addr"),
+//
+//		// timestamps
+//		createdAt: s.int("created_at", { mode: "timestamp" })
+//			.notNull()
+//			.default(sql`(unixepoch())`),
+//		expiresAt: s.int("expires_at", { mode: "timestamp" })
+//			.notNull(),
+//	},
+//	(t) => [
+//		// indexes
+//		s.index("sessions_user_id_idx").on(t.userId),
+//		s.index("sessions_expires_at_idx").on(t.expiresAt),
+//		// length check
+//		s.check("sessions_id_length", sql`length(${t.id}) = 16`),
+//		s.check("sessions_user_id_length", sql`length(${t.userId}) = 16`),
+//	],
+//);
 
 /*
  * Contact
@@ -145,8 +178,7 @@ export const contacts = s.sqliteTable(
 	{
 		// ids
 		id: s.blob("id", { mode: "buffer" })
-			.primaryKey()
-			.notNull(),
+			.primaryKey(),
 		userId: s.blob("user_id", { mode: "buffer" })
 			.references(() => users.id, { onDelete: "set null" }),
 		fileId: s.blob("file_id", { mode: "buffer" })
@@ -158,13 +190,15 @@ export const contacts = s.sqliteTable(
 		comments: s.text("comments"),
 		notes: s.text("notes"),
 
+		...timestamps,
+
 		// timestamps
-		createdAt: s.int("created_at", { mode: "timestamp" })
-			.notNull()
-			.default(sql`(unixepoch())`),
-		accessedAt: s.int("accessed_at", { mode: "timestamp" }),
-		updatedAt: s.int("updated_at", { mode: "timestamp" }),
-		deletedAt: s.int("deleted_at", { mode: "timestamp" }),
+		//createdAt: s.int("created_at", { mode: "timestamp" })
+		//	.notNull()
+		//	.default(sql`(unixepoch())`),
+		//accessedAt: s.int("accessed_at", { mode: "timestamp" }),
+		//updatedAt: s.int("updated_at", { mode: "timestamp" }),
+		//deletedAt: s.int("deleted_at", { mode: "timestamp" }),
 	},
 	(t) => [
 		// length check
@@ -184,8 +218,7 @@ export const addresses = s.sqliteTable(
 	{
 		// ids
 		id: s.blob("id", { mode: "buffer" })
-			.primaryKey()
-			.notNull(),
+			.primaryKey(),
 		userId: s.blob("user_id", { mode: "buffer" })
 			.notNull()
 			.references(() => users.id, { onDelete: "cascade" }),
@@ -196,13 +229,15 @@ export const addresses = s.sqliteTable(
 		city: s.text("city").notNull(),
 		state: s.text("state").notNull(),
 
+		...timestamps,
+
 		// timestamps
-		createdAt: s.int("created_at", { mode: "timestamp" })
-			.notNull()
-			.default(sql`(unixepoch())`),
-		accessedAt: s.int("accessed_at", { mode: "timestamp" }),
-		updatedAt: s.int("updated_at", { mode: "timestamp" }),
-		deletedAt: s.int("deleted_at", { mode: "timestamp" }),
+		//createdAt: s.int("created_at", { mode: "timestamp" })
+		//	.notNull()
+		//	.default(sql`(unixepoch())`),
+		//accessedAt: s.int("accessed_at", { mode: "timestamp" }),
+		//updatedAt: s.int("updated_at", { mode: "timestamp" }),
+		//deletedAt: s.int("deleted_at", { mode: "timestamp" }),
 	},
 	(t) => [
 		// indexes
@@ -219,8 +254,7 @@ export const stores = s.sqliteTable(
 	{
 		// ids
 		id: s.blob("id", { mode: "buffer" })
-			.primaryKey()
-			.notNull(),
+			.primaryKey(),
 
 		// Our store products vs form products
 		// If null its our store
@@ -280,8 +314,7 @@ export const storeItems = s.sqliteTable(
 	{
 		// ids
 		id: s.blob("id", { mode: "buffer" })
-			.primaryKey()
-			.notNull(),
+			.primaryKey(),
 		fileId: s.blob("file_id", { mode: "buffer" })
 			.references(() => files.id, { onDelete: "set null" }),
 		storeId: s.blob("store_id", { mode: "buffer" })
@@ -326,8 +359,7 @@ export const orders = s.sqliteTable(
 	{
 		// ids
 		id: s.blob("id", { mode: "buffer" })
-			.primaryKey()
-			.notNull(),
+			.primaryKey(),
 		userId: s.blob("user_id", { mode: "buffer" })
 			.references(() => users.id, { onDelete: "set null" }),
 		addressId: s.blob("address_id", { mode: "buffer" })
@@ -340,13 +372,15 @@ export const orders = s.sqliteTable(
 		tax: s.int("tax").notNull(),
 		total: s.int("total").notNull(),
 
+		...timestamps,
+
 		// timestamps
-		createdAt: s.int("created_at", { mode: "timestamp" })
-			.notNull()
-			.default(sql`(unixepoch())`),
-		accessedAt: s.int("accessed_at", { mode: "timestamp" }),
-		updatedAt: s.int("updated_at", { mode: "timestamp" }),
-		deletedAt: s.int("deleted_at", { mode: "timestamp" }),
+		//createdAt: s.int("created_at", { mode: "timestamp" })
+		//	.notNull()
+		//	.default(sql`(unixepoch())`),
+		//accessedAt: s.int("accessed_at", { mode: "timestamp" }),
+		//updatedAt: s.int("updated_at", { mode: "timestamp" }),
+		//deletedAt: s.int("deleted_at", { mode: "timestamp" }),
 	},
 	(t) => [
 		// indexes
@@ -369,8 +403,7 @@ export const orderItems = s.sqliteTable(
 	{
 		// ids
 		id: s.blob("id", { mode: "buffer" })
-			.primaryKey()
-			.notNull(),
+			.primaryKey(),
 		orderId: s.blob("order_id", { mode: "buffer" })
 			.notNull()
 			.references(() => orders.id, { onDelete: "cascade" }),
@@ -400,3 +433,26 @@ export const orderItems = s.sqliteTable(
 	],
 );
 export type OrderItem = typeof orderItems.$inferSelect;
+
+export const brackets = s.sqliteTable(
+	"brackets",
+	{
+		// ids
+		id: s.blob("id", { mode: "buffer" })
+			.primaryKey(),
+		userId: s.blob("user_id", { mode: "buffer" })
+			.notNull()
+			.references(() => users.id, { onDelete: "set null" }),
+
+		// details
+		data: s.blob("data", { mode: "buffer" }).notNull(),
+		year: s.integer("year").notNull(),
+
+		// analytics
+		points: s.integer("points").notNull().default(0),
+		pointsLeft: s.integer("points_left").notNull().default(0),
+		accuracy: s.integer("accuracy").notNull().default(0),
+	},
+	(t) => [],
+);
+export type Bracket = typeof brackets.$inferSelect;

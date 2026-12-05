@@ -1,12 +1,14 @@
 
 import { html, StatusError } from "itty-router";
-import { form, Node, redirect, tag } from "webutils";
+import { escape, form, Node, redirect, table, tag, Uuid } from "webutils";
 import { createRouterHtml } from "webutils/router";
+import * as d from "drizzle-orm";
 
 import { X_OPTIONS } from "./index";
 import * as schema from "./schema";
-import { Args, RequestBase, setUser } from "./context";
+import { Args, RequestBase, RequestUser, setUser } from "./context";
 import { filesHandler, loginForm, registerForm } from "./apis";
+import { getTableColumns } from "drizzle-orm";
 
 export const router = createRouterHtml<RequestBase, Args>();
 
@@ -348,3 +350,92 @@ router.get(
 		throw new StatusError(404);
 	}
 );
+
+function getBrackets(req: RequestUser, year: number = new Date().getFullYear()): Promise<(schema.Bracket & { user: schema.User })[]> {
+	return req.db
+		.select({
+			...getTableColumns(schema.brackets),
+			user: getTableColumns(schema.users),
+		})
+		.from(schema.brackets)
+		.innerJoin(schema.users, d.eq(schema.brackets.userId, schema.users.id))
+		.where(d.eq(schema.brackets.year, year))
+		.orderBy(d.asc(schema.brackets.points))
+		.all();
+}
+
+// The same bracket element structure is used for all possible options.
+//
+// Options:
+// 1. Live bracket by default
+// 2. View bracket by bracketId
+// 3. Create bracket for userId (only possible before tournament starts)
+function getBracketElement(bracket: number[], option: "live" | "view" | "create" = "live") {
+	return tag("div", {});
+}
+
+router.get("/mm", setUser(), async (req, env, ctx) => {
+	return Page({},
+		getBracketElement([], "live"),
+	);
+});
+
+router.get("/mm/create", setUser(), async (req, env, ctx) => {
+	return Page({},
+		getBracketElement([], "create"),
+	);
+});
+
+router.get("/mm/view/:bracketId", setUser(), async (req, env, ctx) => {
+	const r = (message: string) => Page({},
+		tag("p", {}, message),
+	);
+
+	// Get bracket id
+	const bracketId = Uuid.fromString(req.params["bracketId"]);
+	if (!bracketId.d.value) return r("Cannot find bracket id.");
+
+	const bracket = await req.db
+		.select({ ...getTableColumns(schema.brackets) })
+		.from(schema.brackets)
+		.where(d.eq(schema.brackets.id, bracketId.d.value))
+		.get();
+	if (!bracket) return r("Cannot find bracket id.");
+	return Page({},
+		getBracketElement([], "view"),
+	);
+});
+
+router.get("/mm/leaderboard", setUser(), async (req, env, ctx) => {
+	const brackets = await getBrackets(req);
+	let prePoints = 0;
+	let preRank = 1;
+	let rank = 0;
+	return Page({},
+		table(
+			[
+			  tag("th", {}, "Rank"),
+			  tag("th", {}, "Name"),
+			  tag("th", {}, "Points"),
+			  tag("th", {}, "Points Left"),
+			  tag("th", {}, "Accuracy"),
+		  ],
+			brackets,
+			(v) => {
+				rank++;
+				const a = tag("tr", {},
+					// if the points are the same as the last then use the last rank too.
+					tag("td", {}, (prePoints === v.points) ? preRank : rank),
+					tag("td", {}, v.user.name),
+					tag("td", {}, v.points),
+					tag("td", {}, v.pointsLeft),
+					tag("td", {}, v.accuracy),
+				);
+				// Should happen after generating element
+				prePoints = v.points;
+				preRank = rank;
+				return a;
+			},
+		),
+	);
+});
