@@ -8,7 +8,10 @@
     "start": "wrangler dev",
     "test": "vitest",
     "types": "wrangler types",
-    "migrations": "drizzle-kit generate"
+    "migrations": "drizzle-kit generate",
+    "copy:theme": "cp node_modules/webutils/dist/browser/theme.browser.js static/js/theme.browser.mjs",
+    "copy:form": "cp node_modules/webutils/dist/browser/form.browser.js static/js/form.browser.mjs",
+    "copy": "npm run copy:theme && npm run copy:form"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.4.3",

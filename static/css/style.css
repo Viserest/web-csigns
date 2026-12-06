@@ -1,6 +1,6 @@
 
 /* Theme is light */
-html {
+html[data-theme="light"] {
 	--bg: white;
 	--bg-raised: #dddddd;
 	--bg-opposite: black;
@@ -11,7 +11,7 @@ html {
 }
 
 /* Theme is dark */
-html[theme="dark"] {
+html[data-theme="dark"] {
 	--bg: black;
 	--bg-raised: #181818;
 	--bg-opposite: white;

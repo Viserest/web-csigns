@@ -1,14 +1,13 @@
 
 import { html, StatusError } from "itty-router";
-import { escape, form, Node, redirect, table, tag, Uuid } from "webutils";
-import { createRouterHtml } from "webutils/router";
 import * as d from "drizzle-orm";
-
-import { X_OPTIONS } from "./index";
-import * as schema from "./schema";
-import { Args, RequestBase, RequestUser, setUser } from "./context";
-import { filesHandler, loginForm, registerForm } from "./apis";
 import { getTableColumns } from "drizzle-orm";
+import { form, Node, redirect, table, tag, Uuid } from "webutils";
+import { createRouterHtml } from "webutils/router";
+
+import * as schema from "./schema";
+import { X_OPTIONS, Args, RequestBase, RequestUser, setUser } from "./index";
+import { filesHandler, loginForm, registerForm } from "./apis";
 
 export const router = createRouterHtml<RequestBase, Args>();
 
@@ -229,9 +228,9 @@ router.get("/contact", (req, env, ctx) => {
 	},
 		tag("div", { "class": "row" },
 			form({
+				script_src: X_OPTIONS.FORM_SCRIPT_URL,
 				href: "/api/v1/contact",
 				method: "POST",
-				submit_text: "Send",
 			},
 				tag("div", { "class": "row" },
 					tag("div", { "class": "one-third column" },
@@ -344,14 +343,17 @@ router.get(
 			// Show admin dashboard
 			return Page({ title: "Dashboard" },
 				tag("h1", {}, "Admin Dashboard"),
-				filesHandler.renderAll() as unknown as Node,
+				filesHandler.renderAll(X_OPTIONS.FORM_SCRIPT_URL) as unknown as Node,
 			);
 		}
 		throw new StatusError(404);
 	}
 );
 
-function getBrackets(req: RequestUser, year: number = new Date().getFullYear()): Promise<(schema.Bracket & { user: schema.User })[]> {
+function getBrackets(
+	req: RequestUser,
+	year: number = new Date().getFullYear(),
+): Promise<(schema.Bracket & { user: schema.User })[]> {
 	return req.db
 		.select({
 			...getTableColumns(schema.brackets),
@@ -393,12 +395,12 @@ router.get("/mm/view/:bracketId", setUser(), async (req, env, ctx) => {
 
 	// Get bracket id
 	const bracketId = Uuid.fromString(req.params["bracketId"]);
-	if (!bracketId.d.value) return r("Cannot find bracket id.");
+	if (!bracketId.d.ok) return r("Cannot find bracket id.");
 
 	const bracket = await req.db
 		.select({ ...getTableColumns(schema.brackets) })
 		.from(schema.brackets)
-		.where(d.eq(schema.brackets.id, bracketId.d.value))
+		.where(d.eq(schema.brackets.id, bracketId.d.value.toBytes()))
 		.get();
 	if (!bracket) return r("Cannot find bracket id.");
 	return Page({},

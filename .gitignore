@@ -1,3 +1,7 @@
+
+static/js/*.browser.mjs
+static/js/*.browser.js
+
 # Logs
 
 logs

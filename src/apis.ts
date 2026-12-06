@@ -3,10 +3,9 @@ import { AutoRouter } from "itty-router";
 import * as d from "drizzle-orm";
 import { Uuid, defineForm, hashPassword, isEmail, reply, verifyPassword } from "webutils";
 
-import { X_OPTIONS } from "./index";
-import { adminOnly, checkRole } from "./utils";
 import * as schema from "./schema";
-import { handler, RequestDb, setDb, setUser } from "./context";
+import { X_OPTIONS, handler, RequestDb, setDb, setUser } from "./index";
+import { adminOnly, checkRole } from "./utils";
 
 export const router = AutoRouter({ base: "/api/v1/" });
 
@@ -146,17 +145,17 @@ export const filesHandler = handler(router, "/files", {
 			}
 
 			let idFile = Uuid.fromString(req.params["id"]);
-			if (!idFile.ok) return reply("Invalid required param, id", 400);
+			if (!idFile.d.ok) return reply("Invalid required param, id", 400);
 
 			// delete from r2
-			await env.IMAGES.delete(idFile.value.toString());
+			await env.IMAGES.delete(idFile.d.value.toString());
 
 			// delete from d1
 			const result = await req.db
 				.delete(schema.files)
 				.where(d.eq(
 					schema.files.id,
-					Buffer.from(idFile.value.toBytes()),
+					Buffer.from(idFile.d.value.toBytes()),
 				))
 				.run();
 			if (!result.success) return reply("Error deleting file", 500);
@@ -199,41 +198,33 @@ export const registerForm = defineForm({
 	href: "/users/register",
 	method: "POST",
 	fields: {
-		name: { type: "text", placeholder: "John Smith" },
-		phone: { type: "text", placeholder: "123-456-7890" },
-		email: { type: "email", placeholder: "john@smith.com" },
-		password: { type: "password", placeholder: "Password" },
+		name: [(i) => i.trim()],
+		phone: [(i) => i.trim()],
+		email: [
+			(i) => i.trim().toLowerCase(),
+			(i) => isEmail(i) ? true : reply("Invalid email", 400),
+		],
+		password: [
+			(i) => new TextEncoder().encode(i).byteLength > 1024 ? true : reply("Password is too long", 400),
+			async (i) => await hashPassword(i),
+		],
 	},
 });
 router.post(registerForm.href, setDb(), async (req, env, ctx) => {
 	const result = await registerForm.parseRequest(req);
-	if (!result.ok) return reply(result.error, 400);
+	if (!result.d.ok) return result.d.error;
 
-	const { name, phone, email, password } = result.value;
-
-	const normalizedPhone = phone.trim();
-
-	const normalizedEmail = email.trim().toLowerCase();
-	if (!isEmail(normalizedEmail)) {
-		return reply("Invalid email", 400);
-	}
-
-	// Bound hashing work and avoid silently truncating passwords.
-	if (new TextEncoder().encode(password).byteLength > 1024) {
-		return reply("Password is too long", 400);
-	}
-
-	const passwordHash = await hashPassword(password);
+	const { name, phone, email, password } = result.d.value;
 
 	// Requires a UNIQUE constraint/index on users.email.
 	const inserted = await req.db
 		.insert(schema.users)
 		.values({
 			id: Buffer.from(Uuid.randomv4().toBytes()),
-			name: name.trim(),
-			phone: normalizedPhone,
-			email: normalizedEmail,
-			password: passwordHash,
+			name,
+			phone,
+			email,
+			password,
 			role: schema.Role.User,
 		})
 		.onConflictDoNothing()
@@ -271,32 +262,27 @@ export const loginForm = defineForm({
 	href: "/users/login",
 	method: "POST",
 	fields: {
-		email: { type: "email", placeholder: "john@smith.com" },
-		password: { type: "password", placeholder: "Password" },
+		email: [
+			(i) => i.trim().toLowerCase(),
+			(i) => isEmail(i) ? true : reply("Invalid email", 400),
+		],
+		password: [
+			(i) => new TextEncoder().encode(i).byteLength > 1024 ? true : reply("Password is too long", 400),
+		],
 	},
 });
 router.post<RequestDb>(loginForm.href, setDb, async (req, env, ctx) => {
 	const result2 = await loginForm.parseRequest(req);
-	if (!result2.ok) return reply(result2.error, 400);
+	if (!result2.d.ok) return result2.d.error;
 
-	const { email, password } = result2.value;
-
-	const normalizedEmail = email.trim().toLowerCase();
-	if (!isEmail(normalizedEmail)) {
-		return reply("Invalid email", 400);
-	}
-
-	// Bound hashing work and avoid silently truncating passwords.
-	if (new TextEncoder().encode(password).byteLength > 1024) {
-		return reply("Password is too long", 400);
-	}
+	const { email, password } = result2.d.value;
 
 	// get user
 	const user = await req.db
 		.select({ ...d.getTableColumns(schema.users) })
 		.from(schema.users)
 		.where(d.and(
-			d.eq(schema.users.email, normalizedEmail),
+			d.eq(schema.users.email, email),
 			d.isNull(schema.users.deletedAt),
 		))
 		.limit(1)

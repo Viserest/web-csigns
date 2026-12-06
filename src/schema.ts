@@ -1,7 +1,7 @@
 
 import { sql } from "drizzle-orm";
 import * as s from "drizzle-orm/sqlite-core";
-import { createFileTable, timestamps } from "webutils/handler";
+import { createFileTable, createUserTables, timestamps } from "webutils/handler";
 
 /*
  * Only add values to an enum. Never remove
@@ -16,19 +16,17 @@ import { createFileTable, timestamps } from "webutils/handler";
  */
 
 export const files = createFileTable({
-	file_table: {
-		name: "files",
-		extra_fields: {
-			userId: s.blob("user_id", { mode: "buffer" })
-				.notNull()
-				.references(() => users.id, { onDelete: "restrict" }),
-			scope: s.text("scope"),
-		},
-		extra_checks: (t) => [
-			s.index("files_user_id_idx").on(t.userId),
-			s.check("files_user_id_length", sql`length(${t.userId}) = 16`),
-		],
+	name: "files",
+	extra_fields: {
+		userId: s.blob("user_id", { mode: "buffer" })
+			.notNull()
+			.references(() => users.id, { onDelete: "restrict" }),
+		scope: s.text("scope"),
 	},
+	extra_checks: (t) => [
+		s.index("files_user_id_idx").on(t.userId),
+		s.check("files_user_id_length", sql`length(${t.userId}) = 16`),
+	],
 });
 export type File = typeof files.$inferSelect;
 
@@ -79,25 +77,25 @@ export enum Role {
 	Admin = 6340,
 }
 
-export const [users, sessions] = createUserTables<Role>({
-	user_table: {
-		name: "users",
-		extra_fields: {
-			name: s.text("name").notNull(),
-			phone: s.text("phone").notNull(),
-		},
-		extra_checks: (t) => [
-			s.uniqueIndex("users_email_unique")
-				.on(t.email)
-				.where(sql`${t.deletedAt} IS NULL`),
-			s.check("users_email_lowercase", sql`${t.email} = lower(${t.email})`),
-		],
-	},
-	session_table: {
-		name: "sessions",
-	},
-	role: Role,
-});
+export const [users, sessions] = createUserTables<Role>(
+	{
+  	name: "users",
+  	extra_fields: {
+  		name: s.text("name").notNull(),
+  		phone: s.text("phone").notNull(),
+  	},
+  	extra_checks: (t) => [
+  		s.uniqueIndex("users_email_unique")
+  			.on(t.email)
+  			.where(sql`${t.deletedAt} IS NULL`),
+  		s.check("users_email_lowercase", sql`${t.email} = lower(${t.email})`),
+  	],
+  },
+  {
+  	name: "sessions",
+  },
+	Role
+);
 export type User = typeof users.$inferSelect;
 export type Session = typeof sessions.$inferSelect;
 
